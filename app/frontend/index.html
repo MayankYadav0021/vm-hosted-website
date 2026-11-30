@@ -129,6 +129,7 @@
                 <option value="phase2_precision">Precision Optimization</option>
                 <option value="phase2_batching">Batch Optimization</option>
                 <option value="phase3_lora">LoRA Fine-Tuning</option>
+                <option value="ollama_benchmark">Ollama Inference Benchmark</option>
             </select>
         </div>
 
@@ -142,6 +143,32 @@
             <small id="model-selection-note" class="system-note">
                 Choose a model for benchmarking.
             </small>
+        </div>
+
+        <div id="ollama-controls" hidden>
+            <div>
+                <label for="ollama-model">Ollama Model</label>
+                <select id="ollama-model">
+                    <option value="">Loading installed models...</option>
+                </select>
+            </div>
+            <div>
+                <label for="ollama-prompt">Benchmark Prompt</label>
+                <textarea id="ollama-prompt" rows="4" maxlength="4000">Write a Python function to check whether a number is prime. Explain briefly.</textarea>
+            </div>
+            <div>
+                <label for="ollama-repeat">Repetitions (1–5)</label>
+                <input id="ollama-repeat" type="number" min="1" max="5" value="3">
+            </div>
+            <div>
+                <label for="ollama-max-tokens">Maximum Output Tokens (16–1024)</label>
+                <input id="ollama-max-tokens" type="number" min="16" max="1024" value="128">
+            </div>
+            <div>
+                <label for="experiment-token">Experiment Access Token</label>
+                <input id="experiment-token" type="password" autocomplete="off" placeholder="Enter your server token">
+                <small class="system-note">Sent in the request header; never stored in the page source.</small>
+            </div>
         </div>
 
         <button id="run-experiment-btn" class="primary-button">
@@ -174,6 +201,14 @@
 
     <div id="experiment-history">
         Loading experiment history...
+    </div>
+
+    <div class="content-card">
+        <h3>Ollama Benchmark History</h3>
+        <p class="system-note">Real inference runs executed through your local Ollama service.</p>
+        <div id="ollama-history-list">
+            Enter your experiment token to load Ollama history.
+        </div>
     </div>
 
     <div id="experiment-details" class="experiment-details" hidden>

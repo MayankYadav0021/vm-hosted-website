@@ -7,7 +7,7 @@ from pathlib import Path
 
 import psutil
 
-from app.backend import experiment_runner, model_advisor
+from app.backend import experiment_runner, model_advisor, ollama_benchmark
 from fastapi import FastAPI, HTTPException, Header
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -61,6 +61,13 @@ class ExperimentRequest(BaseModel):
     phase: str = Field(min_length=1, max_length=50)
     model: str = Field(min_length=1, max_length=150)
     workload: str = "chat_conversation"
+
+
+class OllamaBenchmarkRequest(BaseModel):
+    model: str = Field(min_length=1, max_length=150)
+    prompt: str = Field(min_length=5, max_length=4000)
+    repeat: int = Field(default=3, ge=1, le=5)
+    max_tokens: int = Field(default=128, ge=16, le=1024)
 
 
 def read_csv(path: Path):
@@ -277,6 +284,44 @@ def create_experiment(
     except RuntimeError as exc:
         raise HTTPException(409, str(exc))
 
+
+@app.get("/api/ollama/models")
+def ollama_models():
+    try:
+        return {"models": ollama_benchmark.available_models()}
+    except Exception as exc:
+        raise HTTPException(
+            503, f"Ollama is unavailable: {exc}"
+        ) from exc
+
+
+@app.post("/api/ollama/benchmark")
+def create_ollama_benchmark(
+    request: OllamaBenchmarkRequest,
+    x_experiment_token: str | None = Header(default=None),
+):
+    authenticate(x_experiment_token)
+
+    try:
+        return ollama_benchmark.run_benchmark(
+            model=request.model,
+            prompt=request.prompt,
+            repeat=request.repeat,
+            max_tokens=request.max_tokens,
+        )
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(503, str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(
+            500, f"Benchmark failed: {exc}"
+        ) from exc
+
+
+@app.get("/api/ollama/history")
+def ollama_history():
+    return {"experiments": ollama_benchmark.benchmark_history()}
 
 app.mount(
     "/css",

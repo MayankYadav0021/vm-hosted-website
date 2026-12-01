@@ -71,6 +71,19 @@ async function fetchResults() {
         if (!response.ok) throw new Error(`API returned ${response.status}`);
 
         const data = await response.json();
+
+        // Include successful Ollama runs in the model coverage count.
+        try {
+            const ollamaResponse = await fetch(`${API_BASE}/api/ollama/history`);
+            if (ollamaResponse.ok) {
+                const ollamaData = await ollamaResponse.json();
+                data.ollama_history = ollamaData.experiments || [];
+            }
+        } catch (error) {
+            console.warn("Ollama history unavailable:", error);
+            data.ollama_history = [];
+        }
+
         window.benchmarkResults = data;
 
         if (indicator) {
@@ -235,14 +248,27 @@ setResult(
     highestRam ? highestRam.model : "No results"
 );
 
-    const successfulModels = phase1.filter(row => row.status === "success").length;
+    const ollamaHistory = (data.ollama_history || []).filter(
+        job => job.status === "completed"
+    );
+
+    const uniqueModelNames = new Set([
+        ...phase1
+            .filter(row => row.status === "success")
+            .map(row => row.model),
+        ...ollamaHistory
+            .filter(job => job.model)
+            .map(job => job.model)
+    ]);
+
+    const successfulModels = uniqueModelNames.size;
     const totalRequests = phase1.reduce((sum, row) => sum + Number(row.total_requests || 0), 0);
     const successfulRequests = phase1.reduce((sum, row) => sum + Number(row.successful_requests || 0), 0);
 
     const metricContainer = document.getElementById("live-overview-metrics");
     if (metricContainer) {
         metricContainer.replaceChildren();
-        addMetric(metricContainer, "Benchmarked Models", String(successfulModels), "Successful model benchmarks");
+        addMetric(metricContainer, "Benchmarked Models", String(successfulModels), "Unique successful Hugging Face and Ollama models");
         addMetric(metricContainer, "Benchmark Requests", `${successfulRequests}/${totalRequests}`, "Successful recorded requests");
         addMetric(metricContainer, "Precision Tests", String(precision.length), "FP32 and FP16 runs");
         addMetric(metricContainer, "Batching Tests", String(batching.length), "Batch sizes tested");
@@ -399,9 +425,39 @@ setResult(
     const timestamp = document.getElementById("last-updated");
     if (timestamp) timestamp.textContent = `Last refreshed: ${new Date().toLocaleString()}`;
 
-    drawBarChart("live-phase1-chart", phase1, "model", "avg_tokens_per_sec", "Tokens per second");
+    drawBarChart("live-phase1-chart", buildCombinedThroughputRows(data), "model", "avg_tokens_per_sec", "Tokens per second");
     drawBarChart("live-precision-chart", precision, "precision", "avg_tokens_per_sec", "Tokens per second");
     drawBarChart("live-batching-chart", batching, "batch_size", "avg_tokens_per_sec", "Tokens per second");
+}
+
+function buildCombinedThroughputRows(data) {
+    const phase1 = (data.phase1_model_comparison || data.phase1 || [])
+        .filter(row => row.status === "success" && Number.isFinite(Number(row.avg_tokens_per_sec)))
+        .map(row => ({
+            model: row.model,
+            avg_tokens_per_sec: Number(row.avg_tokens_per_sec)
+        }));
+
+    const ollama = (data.ollama_history || []).filter(
+        job => job.status === "completed" &&
+        job.model &&
+        Number.isFinite(Number(job.summary?.average_tokens_per_second))
+    );
+
+    const grouped = new Map();
+    ollama.forEach(job => {
+        if (!grouped.has(job.model)) grouped.set(job.model, []);
+        grouped.get(job.model).push(Number(job.summary.average_tokens_per_second));
+    });
+
+    const ollamaRows = [...grouped.entries()].map(([model, values]) => ({
+        model,
+        avg_tokens_per_sec: values.reduce((a, b) => a + b, 0) / values.length
+    }));
+
+    const combined = new Map();
+    [...phase1, ...ollamaRows].forEach(row => combined.set(row.model, row));
+    return [...combined.values()];
 }
 
 function drawBarChart(canvasId, rows, labelKey, valueKey, title) {
@@ -499,7 +555,7 @@ function drawBarChart(canvasId, rows, labelKey, valueKey, title) {
 window.addEventListener("resize", () => {
     if (window.benchmarkResults) {
         const data = window.benchmarkResults;
-        drawBarChart("live-phase1-chart", data.phase1_model_comparison || data.phase1 || [], "model", "avg_tokens_per_sec", "Tokens per second");
+        drawBarChart("live-phase1-chart", buildCombinedThroughputRows(data), "model", "avg_tokens_per_sec", "Tokens per second");
         drawBarChart("live-precision-chart", data.phase2_precision || [], "precision", "avg_tokens_per_sec", "Tokens per second");
         drawBarChart("live-batching-chart", data.phase2_batching || [], "batch_size", "avg_tokens_per_sec", "Tokens per second");
     }
@@ -603,6 +659,38 @@ async function launchExperiment() {
     const button = document.getElementById("run-experiment-btn");
     const useOllama = phase === "ollama_benchmark" ||
         (phase === "phase1" && source === "ollama");
+
+    if (phase === "phase2_precision") {
+        if (button) button.disabled = true;
+        if (message) message.textContent =
+            "Starting FP32 vs FP16 precision benchmark...";
+
+        try {
+            const response = await fetch(`${API_BASE}/api/local/precision`, {
+                method: "POST",
+                headers: {"Content-Type": "application/json"}
+            });
+            const job = await response.json();
+
+            if (!response.ok) {
+                throw new Error(job.detail || "Unable to start precision benchmark.");
+            }
+
+            activeExperimentId = job.id;
+            updateCurrentExperiment(job);
+
+            if (experimentPolling) clearInterval(experimentPolling);
+            await pollActiveExperiment();
+
+            if (activeExperimentId) {
+                experimentPolling = setInterval(pollActiveExperiment, 2000);
+            }
+        } catch (error) {
+            if (message) message.textContent = error.message;
+            if (button) button.disabled = false;
+        }
+        return;
+    }
 
     if (!useOllama) {
         if (message) {
@@ -958,6 +1046,7 @@ async function pollActiveExperiment() {
 
             await fetchResults();
             await fetchExperimentHistory();
+            activeExperimentId = null;
         }
 
     } catch (error) {
@@ -1322,7 +1411,25 @@ document.addEventListener("DOMContentLoaded", () => {
             const data = await response.json();
             const models = data.models || [];
 
-            countElement.textContent = models.length;
+            let ollamaJobs = [];
+            try {
+                const ollamaResponse = await fetch("/api/ollama/history");
+                if (ollamaResponse.ok) {
+                    const ollamaData = await ollamaResponse.json();
+                    ollamaJobs = (ollamaData.experiments || []).filter(
+                        job => job.status === "completed" && job.model
+                    );
+                }
+            } catch (error) {
+                console.warn("Ollama coverage unavailable:", error);
+            }
+
+            const uniqueNames = new Set([
+                ...models.map(model => model.name || model.model).filter(Boolean),
+                ...ollamaJobs.map(job => job.model)
+            ]);
+
+            countElement.textContent = uniqueNames.size;
 
             if (models.length === 0) {
                 latencyElement.textContent = "—";
@@ -1343,8 +1450,9 @@ document.addEventListener("DOMContentLoaded", () => {
             statusElement.textContent = "Live benchmark data";
 
             benchmarkStatus.textContent =
-                `${models.length} successfully benchmarked models: ` +
-                models.map(model => model.name).join(", ");
+                `${uniqueNames.size} unique models recorded across Hugging Face and Ollama. ` +
+                `Phase 1 latency and RAM figures above are calculated from Hugging Face results. ` +
+                `Models: ${[...uniqueNames].join(", ")}`;
 
         } catch (error) {
             statusElement.textContent = "Data unavailable";

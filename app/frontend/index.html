@@ -69,7 +69,7 @@
 </div>
 <div id="live-overview-metrics" class="live-metrics-grid"></div>
 <div class="content-card">
-<h3>Model Throughput</h3>
+<h3>Model Throughput — Phase 1 and Ollama</h3>
 <canvas id="live-phase1-chart" class="live-chart" aria-label="Model throughput chart"></canvas>
 </div>
 </section>
@@ -108,7 +108,7 @@
     </div>
 
     <div class="content-card">
-        <h3>Live Benchmark Results</h3>
+        <h3>Phase 1 Hugging Face Benchmark Results</h3>
         <div id="live-phase1-table" class="live-table-wrap"></div>
     </div>
 
@@ -389,11 +389,11 @@
                 <strong id="benchmark-model-count">0</strong>
             </div>
             <div class="benchmark-coverage-item">
-                <span>Average latency</span>
+                <span>Phase 1 average latency</span>
                 <strong id="benchmark-average-latency">—</strong>
             </div>
             <div class="benchmark-coverage-item">
-                <span>Highest peak RAM</span>
+                <span>Phase 1 highest peak RAM</span>
                 <strong id="benchmark-peak-ram">—</strong>
             </div>
         </div>
@@ -427,16 +427,16 @@
             <div class="results-grid">
 
     <div class="result-highlight">
-        <span>BEST CURRENT THROUGHPUT</span>
+        <span>BEST RECORDED OPTIMIZATION THROUGHPUT</span>
         <strong id="result-best-throughput">—</strong>
         <small>tokens / second</small>
         <p id="result-best-model">Waiting for results</p>
     </div>
 
     <div class="result-highlight">
-        <span>LARGEST TESTED MODEL</span>
+        <span>LARGEST PHASE 1 MODEL</span>
         <strong id="result-largest-model">—</strong>
-        <small>parameters</small>
+        <small>parameters (Phase 1)</small>
         <p id="result-largest-name">Waiting for results</p>
     </div>
 

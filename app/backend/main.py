@@ -295,6 +295,28 @@ def ollama_models():
         ) from exc
 
 
+@app.post("/api/local/precision")
+def create_local_precision_experiment(http_request: Request):
+    client_host = http_request.client.host if http_request.client else None
+    if client_host not in {"127.0.0.1", "::1"}:
+        raise HTTPException(403, "Local access only.")
+
+    origin = http_request.headers.get("origin")
+    expected_origin = str(http_request.base_url).rstrip("/")
+    if not origin or origin.rstrip("/") != expected_origin:
+        raise HTTPException(403, "A matching same-origin request is required.")
+
+    try:
+        return experiment_runner.start_job(
+            "phase2_precision",
+            "distilbert/distilgpt2",
+        )
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    except RuntimeError as exc:
+        raise HTTPException(409, str(exc))
+
+
 @app.post("/api/ollama/benchmark")
 def create_ollama_benchmark(
     request: OllamaBenchmarkRequest,

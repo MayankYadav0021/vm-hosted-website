@@ -1,0 +1,29 @@
+{
+  "id": "a73a8b5e-bca8-4d10-9731-61d5f8c880c7",
+  "phase": "phase2_precision",
+  "experiment": "Precision Optimization",
+  "model": "distilbert/distilgpt2",
+  "status": "failed",
+  "message": "Experiment failed. Check the saved execution log.",
+  "created_at": "2026-12-01T09:29:32.280217+00:00",
+  "updated_at": "2026-12-01T09:47:18.068917+00:00",
+  "started_at": "2026-12-01T09:29:32.286677+00:00",
+  "finished_at": "2026-12-01T09:47:18.068886+00:00",
+  "exit_code": null,
+  "log_file": "logs/experiment_a73a8b5e-bca8-4d10-9731-61d5f8c880c7.log",
+  "tests": [
+    {
+      "name": "Precision Optimization",
+      "phase": "phase2_precision",
+      "status": "failed",
+      "exit_code": -15,
+      "result_files": [
+        "results/experiment_details/a73a8b5e-bca8-4d10-9731-61d5f8c880c7/test_1/logs/phase2_precision.log"
+      ]
+    }
+  ],
+  "result_files": [
+    "results/experiment_details/a73a8b5e-bca8-4d10-9731-61d5f8c880c7/test_1/logs/phase2_precision.log"
+  ],
+  "additional_tests_supported": false
+}

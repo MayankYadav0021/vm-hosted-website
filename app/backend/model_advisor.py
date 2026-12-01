@@ -58,33 +58,169 @@ MODEL_CATALOG = {
     },
 }
 
+# Separately measured Ollama models. These are distinct from
+# Hugging Face model entries and retain their own benchmark source.
+MODEL_CATALOG.update({
+    "ollama:qwen2.5:0.5b": {
+        "name": "Qwen2.5 0.5B (Ollama)",
+        "type": "instruction-following",
+        "strengths": ["lightweight", "general assistance", "CPU inference"],
+        "best_for": ["lightweight assistants", "simple question answering"],
+        "limitations": ["limited complex reasoning"],
+        "size": "0.5B parameters",
+    },
+    "ollama:qwen2.5:1.5b": {
+        "name": "Qwen2.5 1.5B (Ollama)",
+        "type": "instruction-following",
+        "strengths": ["general assistance", "instruction following"],
+        "best_for": ["lightweight assistants", "question answering"],
+        "limitations": ["limited complex reasoning"],
+        "size": "1.5B parameters",
+    },
+    "ollama:llama3.2:1b": {
+        "name": "Llama 3.2 1B (Ollama)",
+        "type": "instruction-following",
+        "strengths": ["summarization", "general assistance"],
+        "best_for": ["summarization", "simple chat"],
+        "limitations": ["limited complex reasoning"],
+        "size": "1B parameters",
+    },
+    "ollama:qwen2.5-coder:3b": {
+        "name": "Qwen2.5 Coder 3B (Ollama)",
+        "type": "coding",
+        "strengths": ["code generation", "programming assistance"],
+        "best_for": ["coding assistants", "code explanation"],
+        "limitations": ["larger CPU memory footprint"],
+        "size": "3B parameters",
+    },
+})
+
+
 
 def read_benchmarks():
-    path = ROOT / "results" / "phase1_model_comparison.csv"
-    if not path.is_file():
-        return []
-
+    """Read successful Hugging Face and Ollama benchmark measurements."""
     results = []
-    with path.open(newline="", encoding="utf-8") as file:
-        for row in csv.DictReader(file):
-            if row.get("status") != "success":
+
+    # Hugging Face Phase 1 measurements.
+    path = ROOT / "results" / "phase1_model_comparison.csv"
+    if path.is_file():
+        with path.open(newline="", encoding="utf-8") as file:
+            for row in csv.DictReader(file):
+                if row.get("status") != "success":
+                    continue
+
+                model_id = row.get("model")
+                if model_id not in MODEL_CATALOG:
+                    continue
+
+                try:
+                    results.append({
+                        "model": model_id,
+                        "name": MODEL_CATALOG[model_id]["name"],
+                        "latency": float(row["avg_inference_time_sec"]),
+                        "throughput": float(row["avg_tokens_per_sec"]),
+                        "memory": float(row["peak_ram_gb"]),
+                        "requests": int(row["successful_requests"]),
+                        "total_requests": int(row["total_requests"]),
+                        "benchmark_status": "Benchmark complete",
+                        "provider": "Hugging Face",
+                        "environment": "Phase 1 benchmark environment",
+                    })
+                except (KeyError, ValueError, TypeError):
+                    continue
+
+    # Ollama measurements: aggregate successful trials across saved runs.
+    ollama_files = [
+        ROOT / "results" / "ollama_benchmarks.json",
+        ROOT / "results" / "ollama_laptop" / "ollama_benchmarks.json",
+    ]
+
+    ollama_ids = {
+        "qwen2.5:0.5b": "ollama:qwen2.5:0.5b",
+        "qwen2.5:1.5b": "ollama:qwen2.5:1.5b",
+        "llama3.2:1b": "ollama:llama3.2:1b",
+        "qwen2.5-coder:3b": "ollama:qwen2.5-coder:3b",
+    }
+
+    grouped = {}
+
+    for ollama_file in ollama_files:
+        if not ollama_file.is_file():
+            continue
+
+        try:
+            jobs = json.loads(ollama_file.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+
+        if not isinstance(jobs, list):
+            continue
+
+        for job in jobs:
+            if job.get("status") != "completed":
                 continue
-            model_id = row.get("model")
-            if model_id not in MODEL_CATALOG:
+
+            model_id = ollama_ids.get(job.get("model"))
+            if not model_id:
                 continue
-            try:
-                results.append({
-                    "model": model_id,
-                    "name": MODEL_CATALOG[model_id]["name"],
-                    "latency": float(row["avg_inference_time_sec"]),
-                    "throughput": float(row["avg_tokens_per_sec"]),
-                    "memory": float(row["peak_ram_gb"]),
-                    "requests": int(row["successful_requests"]),
-                    "total_requests": int(row["total_requests"]),
-                    "benchmark_status": "Benchmark complete",
-                })
-            except (KeyError, ValueError, TypeError):
-                continue
+
+            group = grouped.setdefault(model_id, {
+                "throughput": [],
+                "latency": [],
+                "memory": [],
+                "trials": 0,
+                "environments": set(),
+            })
+
+            environment = job.get("environment") or (
+                "Ollama benchmark environment"
+            )
+            group["environments"].add(environment)
+
+            for trial in job.get("trials", []):
+                if trial.get("status", "completed") != "completed":
+                    continue
+
+                try:
+                    rate = float(trial["tokens_per_second"])
+                    latency = float(trial["total_time_seconds"])
+                except (KeyError, ValueError, TypeError):
+                    continue
+
+                group["throughput"].append(rate)
+                group["latency"].append(latency)
+                group["trials"] += 1
+
+                memory = trial.get("ollama_process_peak_memory_gb")
+                if memory is not None:
+                    try:
+                        group["memory"].append(float(memory))
+                    except (ValueError, TypeError):
+                        pass
+
+    for model_id, group in grouped.items():
+        if not group["throughput"]:
+            continue
+
+        profile = MODEL_CATALOG[model_id]
+        memory_values = group["memory"]
+
+        results.append({
+            "model": model_id,
+            "name": profile["name"],
+            "latency": sum(group["latency"]) / len(group["latency"]),
+            "throughput": sum(group["throughput"]) / len(group["throughput"]),
+            "memory": (
+                sum(memory_values) / len(memory_values)
+                if memory_values else None
+            ),
+            "requests": group["trials"],
+            "total_requests": group["trials"],
+            "benchmark_status": "Benchmark complete",
+            "provider": "Ollama",
+            "environment": ", ".join(sorted(group["environments"])),
+        })
+
     return results
 
 

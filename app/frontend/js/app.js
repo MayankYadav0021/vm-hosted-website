@@ -597,13 +597,310 @@ const experimentNames = {
 };
 
 async function launchExperiment() {
+    const phase = document.getElementById("experiment-phase")?.value;
+    const source = document.getElementById("benchmark-model-source")?.value;
     const message = document.getElementById("experiment-message");
-    if (message) {
-        message.textContent =
-            "For security, experiments must be launched from the AWS Ubuntu host. " +
-            "The public website is read-only for experiment execution.";
+    const button = document.getElementById("run-experiment-btn");
+    const useOllama = phase === "ollama_benchmark" ||
+        (phase === "phase1" && source === "ollama");
+
+    if (!useOllama) {
+        if (message) {
+            message.textContent =
+                "This experiment type is not yet enabled for local webpage execution.";
+        }
+        return;
+    }
+
+    const select = document.getElementById("ollama-model");
+    const models = [...(select?.selectedOptions || [])]
+        .map(option => option.value)
+        .filter(Boolean);
+
+    const prompt = document.getElementById("ollama-prompt")?.value.trim();
+    const repeat = Number(document.getElementById("ollama-repeat")?.value);
+    const maxTokens = Number(document.getElementById("ollama-max-tokens")?.value);
+    const progress = document.getElementById("ollama-progress");
+    const results = document.getElementById("ollama-results");
+
+    if (!models.length || !prompt) {
+        if (message) message.textContent =
+            "Select at least one installed model and enter a benchmark prompt.";
+        return;
+    }
+
+    if (!Number.isInteger(repeat) || repeat < 1 || repeat > 5 ||
+        !Number.isInteger(maxTokens) || maxTokens < 16 || maxTokens > 1024) {
+        if (message) message.textContent =
+            "Use 1–5 repetitions and 16–1024 maximum output tokens.";
+        return;
+    }
+
+    button.disabled = true;
+    results.replaceChildren();
+    progress.hidden = false;
+    progress.textContent = `Preparing ${models.length} model benchmark(s)...`;
+
+    const completed = [];
+
+    try {
+        for (let index = 0; index < models.length; index++) {
+            const model = models[index];
+
+            progress.textContent =
+                `Running model ${index + 1} of ${models.length}: ${model}. ` +
+                "Each benchmark includes a warm-up and measured trials.";
+
+            if (message) message.textContent =
+                `Benchmarking ${model}. Please keep this page open.`;
+
+            try {
+                const response = await fetch(`${API_BASE}/api/ollama/benchmark`, {
+                    method: "POST",
+                    headers: {"Content-Type": "application/json"},
+                    body: JSON.stringify({
+                        model,
+                        prompt,
+                        repeat,
+                        max_tokens: maxTokens
+                    })
+                });
+
+                const data = await response.json();
+
+                if (!response.ok) {
+                    throw new Error(data.detail || `Request failed (${response.status})`);
+                }
+
+                completed.push(data);
+                renderOllamaResult(data);
+
+            } catch (error) {
+                completed.push({model, status: "failed", error: error.message});
+                renderOllamaFailure(model, error.message);
+            }
+        }
+
+        const successful = completed.filter(item => item.status === "completed").length;
+        const failed = completed.length - successful;
+
+        progress.textContent =
+            `Finished: ${successful} successful, ${failed} failed out of ${models.length} model(s).`;
+
+        if (message) message.textContent =
+            `Experiment run finished. ${successful} model(s) completed successfully.`;
+
+        await fetchOllamaHistory();
+
+    } finally {
+        button.disabled = false;
     }
 }
+
+function renderOllamaResult(job) {
+    const container = document.getElementById("ollama-results");
+    const card = document.createElement("article");
+    card.className = "content-card";
+
+    const heading = document.createElement("h3");
+    heading.textContent = job.model;
+    card.appendChild(heading);
+
+    const summary = job.summary || {};
+    const metrics = [
+        ["Average throughput", `${summary.average_tokens_per_second ?? "—"} tokens/sec`],
+        ["Average latency", `${summary.average_latency_seconds ?? "—"} sec`],
+        ["Generation time", `${summary.average_generation_time_seconds ?? "—"} sec`],
+        ["Model load time", `${summary.average_model_load_time_seconds ?? "—"} sec`],
+        ["Peak Ollama process memory", `${summary.average_ollama_process_peak_memory_gb ?? "—"} GB`],
+        ["Successful trials", `${summary.successful_trials ?? 0}/${job.repetitions ?? "—"}`]
+    ];
+
+    const grid = document.createElement("div");
+    grid.className = "experiment-details-grid";
+
+    metrics.forEach(([label, value]) => {
+        const item = document.createElement("div");
+        item.className = "experiment-detail-card";
+
+        const caption = document.createElement("small");
+        caption.textContent = label;
+
+        const strong = document.createElement("strong");
+        strong.textContent = String(value);
+
+        item.append(caption, strong);
+        grid.appendChild(item);
+    });
+
+    card.appendChild(grid);
+
+    const trialsHeading = document.createElement("h4");
+    trialsHeading.textContent = "Individual trial measurements";
+    card.appendChild(trialsHeading);
+
+    const table = document.createElement("table");
+    table.className = "live-results-table";
+    const headers = ["Trial", "Tokens", "Tokens/sec", "Latency (sec)", "Peak RAM (GB)"];
+
+    const thead = document.createElement("thead");
+    const headerRow = document.createElement("tr");
+
+    headers.forEach(label => {
+        const th = document.createElement("th");
+        th.textContent = label;
+        headerRow.appendChild(th);
+    });
+
+    thead.appendChild(headerRow);
+    table.appendChild(thead);
+
+    const tbody = document.createElement("tbody");
+
+    (job.trials || []).forEach(trial => {
+        const row = document.createElement("tr");
+        [
+            trial.trial,
+            trial.generated_tokens,
+            trial.tokens_per_second,
+            trial.total_time_seconds,
+            trial.ollama_process_peak_memory_gb
+        ].forEach(value => {
+            const cell = document.createElement("td");
+            cell.textContent = value ?? "—";
+            row.appendChild(cell);
+        });
+        tbody.appendChild(row);
+    });
+
+    table.appendChild(tbody);
+    card.appendChild(table);
+
+    const responseHeading = document.createElement("h4");
+    responseHeading.textContent = "Sample model response";
+    card.appendChild(responseHeading);
+
+    const response = document.createElement("pre");
+    response.textContent = job.trials?.[0]?.response || "No response recorded.";
+    card.appendChild(response);
+
+    container.appendChild(card);
+}
+
+function renderOllamaFailure(model, error) {
+    const container = document.getElementById("ollama-results");
+    const card = document.createElement("article");
+    card.className = "content-card";
+
+    const heading = document.createElement("h3");
+    heading.textContent = `${model} — Benchmark failed`;
+
+    const detail = document.createElement("p");
+    detail.textContent = error;
+
+    card.append(heading, detail);
+    container.appendChild(card);
+}
+
+async function fetchOllamaModels() {
+    const select = document.getElementById("ollama-model");
+    if (!select) return;
+
+    select.replaceChildren(new Option("Discovering installed models...", ""));
+
+    try {
+        const response = await fetch(`${API_BASE}/api/ollama/models`);
+        const data = await response.json();
+
+        if (!response.ok) {
+            throw new Error(data.detail || "Unable to discover models.");
+        }
+
+        select.replaceChildren();
+
+        (data.models || []).forEach(model => {
+            select.add(new Option(model, model));
+        });
+
+        if (!data.models?.length) {
+            select.add(new Option("No supported models installed", ""));
+        }
+
+    } catch (error) {
+        select.replaceChildren(new Option("Model discovery failed", ""));
+        const message = document.getElementById("experiment-message");
+        if (message) message.textContent = error.message;
+    }
+}
+
+async function fetchOllamaHistory() {
+    const container = document.getElementById("ollama-history-list");
+    if (!container) return;
+
+    try {
+        const response = await fetch(`${API_BASE}/api/ollama/history`);
+        const data = await response.json();
+
+        if (!response.ok) {
+            throw new Error(data.detail || "Unable to load benchmark history.");
+        }
+
+        container.replaceChildren();
+
+        const jobs = data.experiments || [];
+
+        if (!jobs.length) {
+            container.textContent = "No Ollama experiments have been recorded yet.";
+            return;
+        }
+
+        const table = document.createElement("table");
+        table.className = "live-results-table";
+
+        const headers = ["Model", "Status", "Average throughput", "Average latency", "Date"];
+        const thead = document.createElement("thead");
+        const headerRow = document.createElement("tr");
+
+        headers.forEach(label => {
+            const th = document.createElement("th");
+            th.textContent = label;
+            headerRow.appendChild(th);
+        });
+
+        thead.appendChild(headerRow);
+        table.appendChild(thead);
+
+        const tbody = document.createElement("tbody");
+
+        jobs.forEach(job => {
+            const row = document.createElement("tr");
+            const summary = job.summary || {};
+
+            [
+                job.model,
+                job.status,
+                summary.average_tokens_per_second != null
+                    ? `${summary.average_tokens_per_second} tokens/sec` : "—",
+                summary.average_latency_seconds != null
+                    ? `${summary.average_latency_seconds} sec` : "—",
+                job.created_at ? new Date(job.created_at).toLocaleString() : "—"
+            ].forEach(value => {
+                const cell = document.createElement("td");
+                cell.textContent = value || "—";
+                row.appendChild(cell);
+            });
+
+            tbody.appendChild(row);
+        });
+
+        table.appendChild(tbody);
+        container.appendChild(table);
+
+    } catch (error) {
+        container.textContent = error.message;
+    }
+}
+
 
 function updateCurrentExperiment(job) {
     const container = document.getElementById(
@@ -1209,4 +1506,39 @@ document.addEventListener("DOMContentLoaded", () => {
     });
 
     loadBenchmarks();
+});
+
+
+// Unified Hugging Face and Ollama benchmarking controls.
+document.addEventListener("DOMContentLoaded", () => {
+    const phase = document.getElementById("experiment-phase");
+    const source = document.getElementById("benchmark-model-source");
+    const sourceControls = document.getElementById("benchmark-source-controls");
+    const ollamaControls = document.getElementById("ollama-controls");
+    const standardModelControls = document.getElementById("standard-model-controls");
+    const runButton = document.getElementById("run-experiment-btn");
+
+    function updateExperimentMode() {
+        const isPhase1 = phase?.value === "phase1";
+        const isStandaloneOllama = phase?.value === "ollama_benchmark";
+        const useOllama = isStandaloneOllama ||
+            (isPhase1 && source?.value === "ollama");
+
+        if (sourceControls) sourceControls.hidden = !isPhase1;
+        if (ollamaControls) ollamaControls.hidden = !useOllama;
+        if (standardModelControls) standardModelControls.hidden = useOllama;
+
+        if (runButton) {
+            runButton.textContent = useOllama
+                ? "Run Ollama Benchmark →"
+                : "Run Experiment →";
+        }
+    }
+
+    phase?.addEventListener("change", updateExperimentMode);
+    source?.addEventListener("change", updateExperimentMode);
+    updateExperimentMode();
+
+    fetchOllamaModels();
+    fetchOllamaHistory();
 });

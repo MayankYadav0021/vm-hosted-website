@@ -8,7 +8,7 @@ from pathlib import Path
 import psutil
 
 from app.backend import experiment_runner, model_advisor, ollama_benchmark
-from fastapi import FastAPI, HTTPException, Header
+from fastapi import FastAPI, HTTPException, Header, Request
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -298,9 +298,19 @@ def ollama_models():
 @app.post("/api/ollama/benchmark")
 def create_ollama_benchmark(
     request: OllamaBenchmarkRequest,
-    x_experiment_token: str | None = Header(default=None),
+    http_request: Request,
 ):
-    authenticate(x_experiment_token)
+    client_host = (
+        http_request.client.host
+        if http_request.client
+        else None
+    )
+
+    if client_host not in {"127.0.0.1", "::1"}:
+        raise HTTPException(
+            403,
+            "Ollama experiments are available only from the local machine."
+        )
 
     try:
         return ollama_benchmark.run_benchmark(

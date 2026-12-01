@@ -1767,3 +1767,14 @@ html {
         grid-template-columns: 1fr;
     }
 }
+
+/* Keep long Ollama model responses inside their result cards */
+#ollama-results .content-card > pre {
+    box-sizing: border-box;
+    max-width: 100%;
+    max-height: 360px;
+    overflow: auto;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    word-break: normal;
+}

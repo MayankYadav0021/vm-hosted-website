@@ -117,7 +117,7 @@
     <div class="live-lab-header">
         <div>
             <h3>Experiment Control Center</h3>
-            <p>Configure an experiment here. Start it securely from the AWS Ubuntu host.</p>
+            <p>Configure, launch and analyse real language-model experiments directly from this workspace.</p>
         </div>
     </div>
 
@@ -133,7 +133,18 @@
             </select>
         </div>
 
-        <div>
+        <div id="benchmark-source-controls" hidden>
+            <label for="benchmark-model-source">Model Source</label>
+            <select id="benchmark-model-source">
+                <option value="huggingface">Hugging Face Models</option>
+                <option value="ollama">Installed Ollama Models</option>
+            </select>
+            <small class="system-note">
+                Choose which model platform to benchmark.
+            </small>
+        </div>
+
+        <div id="standard-model-controls">
             <label for="experiment-model">Select Model</label>
             <select id="experiment-model">
                 <option value="distilbert/distilgpt2">DistilGPT-2</option>
@@ -147,10 +158,11 @@
 
         <div id="ollama-controls" hidden>
             <div>
-                <label for="ollama-model">Ollama Model</label>
-                <select id="ollama-model">
-                    <option value="">Loading installed models...</option>
+                <label for="ollama-model">Select Models to Compare</label>
+                <select id="ollama-model" multiple size="4">
+                    <option value="">Discovering installed models...</option>
                 </select>
+                <small class="system-note">Select one or more installed models. Use Ctrl or Command to select multiple models.</small>
             </div>
             <div>
                 <label for="ollama-prompt">Benchmark Prompt</label>
@@ -164,11 +176,6 @@
                 <label for="ollama-max-tokens">Maximum Output Tokens (16–1024)</label>
                 <input id="ollama-max-tokens" type="number" min="16" max="1024" value="128">
             </div>
-            <div>
-                <label for="experiment-token">Experiment Access Token</label>
-                <input id="experiment-token" type="password" autocomplete="off" placeholder="Enter your server token">
-                <small class="system-note">Sent in the request header; never stored in the page source.</small>
-            </div>
         </div>
 
         <button id="run-experiment-btn" class="primary-button">
@@ -176,9 +183,11 @@
         </button>
     </div>
 
-    <p id="experiment-message" role="status">
-        Experiment execution is protected. Launch through the secure AWS host; results and status will appear here.
+    <p id="experiment-message" role="status" aria-live="polite">
+        Select your models and configure your experiment to begin.
     </p>
+    <div id="ollama-progress" hidden aria-live="polite"></div>
+    <div id="ollama-results" aria-live="polite"></div>
 </div>
 
 <div class="content-card">
@@ -192,7 +201,7 @@
     <div class="live-lab-header">
         <div>
             <h3>Experiment History</h3>
-            <p>Previous experiment executions on AWS EC2.</p>
+            <p>Browse previous experiments and inspect their measured results.</p>
         </div>
         <button id="refresh-experiments" class="primary-button">
             Refresh
@@ -207,7 +216,7 @@
         <h3>Ollama Benchmark History</h3>
         <p class="system-note">Real inference runs executed through your local Ollama service.</p>
         <div id="ollama-history-list">
-            Enter your experiment token to load Ollama history.
+            Your completed local benchmark experiments will appear here.
         </div>
     </div>
 
